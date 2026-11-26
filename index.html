@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="ms">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Photobooth - Majlis Gemilang SEGORA</title>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
+        body { background-color: #111827; color: #ffffff; display: flex; flex-direction: column; align-items: center; min-height: 100vh; padding: 15px; }
+        header { text-align: center; margin-bottom: 15px; }
+        header h1 { font-size: 1.3rem; color: #fbbf24; margin-bottom: 4px; }
+        header p { font-size: 0.85rem; color: #9ca3af; }
+        
+        /* Bekas Kamera (Nisbah 9:16 seperti Instagram Story) */
+        .camera-box {
+            position: relative;
+            width: 100%;
+            max-width: 360px;
+            aspect-ratio: 9 / 16;
+            background: #000;
+            border-radius: 16px;
+            overflow: hidden;
+            box-shadow: 0 10px 25px rgba(0,0,0,0.5);
+            border: 2px solid #374151;
+        }
+        video, #uploaded-img, #final-canvas {
+            position: absolute;
+            top: 0; left: 0;
+            width: 100%; height: 100%;
+            object-fit: cover;
+        }
+        /* Pantul kamera depan supaya seperti cermin */
+        .mirror { transform: scaleX(-1); }
+        
+        /* Lapisan Bingkai Canva di atas kamera */
+        #frame-overlay {
+            position: absolute;
+            top: 0; left: 0;
+            width: 100%; height: 100%;
+            pointer-events: none;
+            z-index: 10;
+        }
+        #countdown {
+            position: absolute;
+            top: 50%; left: 50%;
+            transform: translate(-50%, -50%);
+            font-size: 5rem;
+            font-weight: bold;
+            color: #fff;
+            text-shadow: 0 4px 15px rgba(0,0,0,0.8);
+            z-index: 20;
+            display: none;
+        }
+
+        /* Butang Kawalan */
+        .controls {
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: center;
+            gap: 10px;
+            margin-top: 15px;
+            width: 100%;
+            max-width: 360px;
+        }
+        button, label.btn {
+            padding: 12px 16px;
+            border: none;
+            border-radius: 10px;
+            font-size: 0.9rem;
+            font-weight: 600;
+            cursor: pointer;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 6px;
+            transition: 0.2s;
+        }
+        button:active { transform: scale(0.96); }
+        .btn-primary { background: #2563eb; color: white; flex: 1 1 100%; font-size: 1rem; padding: 14px; }
+        .btn-secondary { background: #374151; color: white; flex: 1; }
+        .btn-success { background: #059669; color: white; flex: 1 1 100%; font-size: 1rem; padding: 14px; }
+        .hidden { display: none !important; }
+        input[type="file"] { display: none; }
+    </style>
+</head>
+<body>
+
+    <header>
+        <h1>Majlis Gemilang SEGORA</h1>
+        <p>Ambil gambar kenangan anda di sini</p>
+    </header>
+
+    <div class="camera-box">
+        <video id="video" autoplay playsinline class="mirror"></video>
+        <img id="uploaded-img" class="hidden" alt="Gambar Galeri">
+        <canvas id="final-canvas" class="hidden"></canvas>
+        <!-- Gambar Bingkai Anda -->
+        <img id="frame-overlay" src="frame-potret.png" alt="Bingkai Majlis">
+        <div id="countdown">3</div>
+    </div>
+
+    <!-- Butang Semasa Kamera Aktif -->
+    <div id="live-controls" class="controls">
+        <button id="snap-btn" class="btn-primary">📸 Tangkap Gambar</button>
+        <button id="switch-btn" class="btn-secondary">🔄 Tukar Kamera</button>
+        <label for="upload-input" class="btn btn-secondary">🖼️ Galeri</label>
+        <input type="file" id="upload-input" accept="image/*">
+    </div>
+
+    <!-- Butang Selepas Gambar Diambil -->
+    <div id="result-controls" class="controls hidden">
+        <button id="download-btn" class="btn-success">⬇️ Simpan Gambar</button>
+        <button id="retake-btn" class="btn-secondary">🔁 Ambil Semula</button>
+    </div>
+
+    <script>
+        const video = document.getElementById('video');
+        const uploadedImg = document.getElementById('uploaded-img');
+        const canvas = document.getElementById('final-canvas');
+        const frameOverlay = document.getElementById('frame-overlay');
+        const countdownEl = document.getElementById('countdown');
+        
+        const liveControls = document.getElementById('live-controls');
+        const resultControls = document.getElementById('result-controls');
+        const snapBtn = document.getElementById('snap-btn');
+        const switchBtn = document.getElementById('switch-btn');
+        const uploadInput = document.getElementById('upload-input');
+        const downloadBtn = document.getElementById('download-btn');
+        const retakeBtn = document.getElementById('retake-btn');
+
+        let currentStream = null;
+        let facingMode = 'user'; // 'user' = kamera depan, 'environment' = kamera belakang
+        let isGalleryMode = false;
+
+        // Hidupkan Kamera
+        async function startCamera() {
+            if (currentStream) {
+                currentStream.getTracks().forEach(track => track.stop());
+            }
+            try {
+                currentStream = await navigator.mediaDevices.getUserMedia({
+                    video: { facingMode: facingMode },
+                    audio: false
+                });
+                video.srcObject = currentStream;
+                video.classList.remove('hidden');
+                uploadedImg.classList.add('hidden');
+                isGalleryMode = false;
+                
+                if (facingMode === 'user') {
+                    video.classList.add('mirror');
+                } else {
+                    video.classList.remove('mirror');
+                }
+            } catch (err) {
+                alert("Kamera tidak dapat diakses. Sila benarkan akses kamera atau guna butang Galeri.");
+            }
+        }
+
+        // Tukar Kamera Depan/Belakang
+        switchBtn.addEventListener('click', () => {
+            facingMode = (facingMode === 'user') ? 'environment' : 'user';
+            startCamera();
+        });
+
+        // Pilih Gambar dari Galeri
+        uploadInput.addEventListener('change', (e) => {
+            const file = e.target.files[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = (event) => {
+                uploadedImg.src = event.target.result;
+                uploadedImg.classList.remove('hidden');
+                video.classList.add('hidden');
+                isGalleryMode = true;
+            };
+            reader.readAsDataURL(file);
+        });
+
+        // Tangkap Gambar dengan Kiraan 3 Saat
+        snapBtn.addEventListener('click', () => {
+            if (isGalleryMode) {
+                generatePhoto();
+                return;
+            }
+            let count = 3;
+            countdownEl.style.display = 'block';
+            countdownEl.textContent = count;
+            
+            const timer = setInterval(() => {
+                count--;
+                if (count > 0) {
+                    countdownEl.textContent = count;
+                } else {
+                    clearInterval(timer);
+                    countdownEl.style.display = 'none';
+                    generatePhoto();
+                }
+            }, 1000);
+        });
+
+        // Gabungkan Gambar & Bingkai pada Canvas
+        function generatePhoto() {
+            const width = 1080;
+            const height = 1920;
+            canvas.width = width;
+            canvas.height = height;
+            const ctx = canvas.getContext('2d');
+
+            const source = isGalleryMode ? uploadedImg : video;
+            const srcW = isGalleryMode ? uploadedImg.naturalWidth : video.videoWidth;
+            const srcH = isGalleryMode ? uploadedImg.naturalHeight : video.videoHeight;
+
+            // Kiraan supaya gambar memenuhi ruang 9:16 tanpa penyek (object-fit: cover)
+            const targetRatio = width / height;
+            const srcRatio = srcW / srcH;
+            let drawW, drawH, offsetX, offsetY;
+
+            if (srcRatio > targetRatio) {
+                drawH = srcH;
+                drawW = srcH * targetRatio;
+                offsetX = (srcW - drawW) / 2;
+                offsetY = 0;
+            } else {
+                drawW = srcW;
+                drawH = srcW / targetRatio;
+                offsetX = 0;
+                offsetY = (srcH - drawH) / 2;
+            }
+
+            ctx.save();
+            if (!isGalleryMode && facingMode === 'user') {
+                ctx.translate(width, 0);
+                ctx.scale(-1, 1);
+            }
+            ctx.drawImage(source, offsetX, offsetY, drawW, drawH, 0, 0, width, height);
+            ctx.restore();
+
+            // Lukis Bingkai Canva di atas gambar
+            ctx.drawImage(frameOverlay, 0, 0, width, height);
+
+            // Paparkan hasil
+            video.classList.add('hidden');
+            uploadedImg.classList.add('hidden');
+            frameOverlay.classList.add('hidden');
+            canvas.classList.remove('hidden');
+
+            liveControls.classList.add('hidden');
+            resultControls.classList.remove('hidden');
+        }
+
+        // Ambil Semula
+        retakeBtn.addEventListener('click', () => {
+            canvas.classList.add('hidden');
+            frameOverlay.classList.remove('hidden');
+            resultControls.classList.add('hidden');
+            liveControls.classList.remove('hidden');
+            
+            if (isGalleryMode) {
+                uploadedImg.classList.remove('hidden');
+            } else {
+                video.classList.remove('hidden');
+            }
+        });
+
+        // Muat Turun Gambar
+        downloadBtn.addEventListener('click', () => {
+            const link = document.createElement('a');
+            link.download = 'Majlis-Gemilang-SEGORA.png';
+            link.href = canvas.toDataURL('image/png');
+            link.click();
+        });
+
+        // Mulakan kamera apabila halaman dibuka
+        startCamera();
+    </script>
+</body>
+</html>
